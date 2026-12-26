@@ -1,0 +1,20 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    uses: purplenoodlesoop/core-flake/.github/workflows/check.yml@3e5c912f41d931113b1e507e54f2029582bdcd0c
+    with:
+      parts: '["rest"]'

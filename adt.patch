@@ -1,0 +1,569 @@
+diff --git a/protoc_plugin/lib/names.dart b/protoc_plugin/lib/names.dart
+index 9ec31c5..81053ef 100644
+--- a/protoc_plugin/lib/names.dart
++++ b/protoc_plugin/lib/names.dart
+@@ -68,25 +68,21 @@ class OneofNames {
+   /// Index in the containing type's oneof_decl list.
+   final int index;
+ 
+-  /// Identifier for the generated whichX() method, without braces.
+-  final String whichOneofMethodName;
+-
+   /// Identifier for the generated clearX() method, without braces.
+   final String clearMethodName;
+ 
+-  /// Identifier for the generated enum definition.
+-  final String oneofEnumName;
++  /// Identifier for the getter and setter of the oneof's value.
++  final String getterName;
+ 
+-  /// Identifier for the _XByTag map.
+-  final String byTagMapName;
++  /// Identifier for the sealed class whose subclasses are the oneof's cases.
++  final String oneofEnumName;
+ 
+   OneofNames(
+     this.descriptor,
+     this.index,
+     this.clearMethodName,
+-    this.whichOneofMethodName,
++    this.getterName,
+     this.oneofEnumName,
+-    this.byTagMapName,
+   );
+ }
+ 
+@@ -227,7 +223,7 @@ String oneofEnumClassName(
+   Set<String> usedNames,
+   String parentName,
+ ) {
+-  descriptorName = '${parentName}_${underscoresToCamelCase(descriptorName)}';
++  descriptorName = '$parentName${underscoresToCamelCase(descriptorName)}';
+   return disambiguateName(
+     avoidInitialUnderscore(descriptorName),
+     usedNames,
+@@ -235,6 +231,17 @@ String oneofEnumClassName(
+   );
+ }
+ 
++/// Chooses the name of the class for one case of a oneof.
++String oneofCaseClassName(
++  String oneofClassName,
++  String caseName,
++  Set<String> usedNames,
++) => disambiguateName(
++  '$oneofClassName${underscoresToCamelCase(caseName)}',
++  usedNames,
++  defaultSuffixes(),
++);
++
+ String oneofEnumMemberName(String fieldName) => disambiguateName(
+   fieldName,
+   Set<String>.from(_oneofEnumMemberNames),
+@@ -366,13 +373,12 @@ MemberNames messageMemberNames(
+ 
+   void takeOneofNames(OneofNames chosen) {
+     oneofNames.add(chosen);
+-    existingNames.add(chosen.whichOneofMethodName);
++    existingNames.add(chosen.getterName);
+     existingNames.add(chosen.clearMethodName);
+-    existingNames.add(chosen.byTagMapName);
+   }
+ 
+   List<String> oneofNameVariants(String name) {
+-    return [_defaultWhichMethodName(name), _defaultClearMethodName(name)];
++    return [_oneofGetterName(name), _defaultClearMethodName(name)];
+   }
+ 
+   final realOneofCount = countRealOneofs(descriptor);
+@@ -392,20 +398,13 @@ MemberNames messageMemberNames(
+       parentClassName,
+     );
+ 
+-    final enumMapName = disambiguateName(
+-      '_${oneofEnumName}ByTag',
+-      existingNames,
+-      defaultSuffixes(),
+-    );
+-
+     takeOneofNames(
+       OneofNames(
+         oneof,
+         i,
+         _defaultClearMethodName(oneofName),
+-        _defaultWhichMethodName(oneofName),
++        _oneofGetterName(oneofName),
+         oneofEnumName,
+-        enumMapName,
+       ),
+     );
+   }
+@@ -545,8 +544,8 @@ String _defaultHasMethodName(String fieldMethodSuffix) =>
+ String _defaultClearMethodName(String fieldMethodSuffix) =>
+     'clear$fieldMethodSuffix';
+ 
+-String _defaultWhichMethodName(String oneofMethodSuffix) =>
+-    'which$oneofMethodSuffix';
++String _oneofGetterName(String oneofMethodSuffix) =>
++    oneofMethodSuffix[0].toLowerCase() + oneofMethodSuffix.substring(1);
+ 
+ String _defaultEnsureMethodName(String fieldMethodSuffix) =>
+     'ensure$fieldMethodSuffix';
+diff --git a/protoc_plugin/lib/src/enum_generator.dart b/protoc_plugin/lib/src/enum_generator.dart
+index acaff9d..db8afaa 100644
+--- a/protoc_plugin/lib/src/enum_generator.dart
++++ b/protoc_plugin/lib/src/enum_generator.dart
+@@ -145,13 +145,13 @@ class EnumGenerator extends ProtobufContainer {
+       out.println('@$coreImportPrefix.Deprecated(\'This enum is deprecated\')');
+     }
+     out.addAnnotatedBlock(
+-      'class $classname extends $protobufImportPrefix.ProtobufEnum {',
++      'enum $classname implements $protobufImportPrefix.ProtobufEnum {',
+       '}\n',
+       [
+         NamedLocation(
+           name: classname,
+           fieldPathSegment: fieldPath,
+-          start: 'class '.length,
++          start: 'enum '.length,
+         ),
+       ],
+       () {
+@@ -184,13 +184,13 @@ class EnumGenerator extends ProtobufContainer {
+           }
+ 
+           out.printlnAnnotated(
+-            'static const $classname $name = '
+-            '$classname._(${val.number}, $conditionalValName);',
++            '$name._(${val.number}, $conditionalValName)'
++            '${i == _canonicalValues.length - 1 ? ';' : ','}',
+             [
+               NamedLocation(
+                 name: name,
+                 fieldPathSegment: fieldPathSegment,
+-                start: 'static const $classname '.length,
++                start: 0,
+               ),
+             ],
+           );
+@@ -216,17 +216,6 @@ class EnumGenerator extends ProtobufContainer {
+         }
+         out.println();
+ 
+-        out.println(
+-          'static const $coreImportPrefix.List<$classname> values ='
+-          ' <$classname> [',
+-        );
+-        for (final val in _canonicalValues) {
+-          final name = dartNames[val.name];
+-          out.println('  $name,');
+-        }
+-        out.println('];');
+-        out.println();
+-
+         var maxEnumValue = -1;
+         for (final valueDescriptor in _canonicalValues) {
+           if (valueDescriptor.number.isNegative) {
+@@ -267,7 +256,19 @@ class EnumGenerator extends ProtobufContainer {
+ 
+         out.println();
+ 
+-        out.println('const $classname._(super.value, super.name);');
++        out.println('const $classname._(this.value, this.name);');
++        out.println();
++        out.println('@$coreImportPrefix.override');
++        out.println('final $coreImportPrefix.int value;');
++        out.println();
++        out.println('@$coreImportPrefix.override');
++        out.println('final $coreImportPrefix.String name;');
++        out.println();
++        out.println('@$coreImportPrefix.override');
++        out.println(
++          "$coreImportPrefix.String toString() =>"
++          " name == '' ? value.toString() : name;",
++        );
+       },
+     );
+   }
+diff --git a/protoc_plugin/lib/src/message_generator.dart b/protoc_plugin/lib/src/message_generator.dart
+index d25d6fc..68ed74d 100644
+--- a/protoc_plugin/lib/src/message_generator.dart
++++ b/protoc_plugin/lib/src/message_generator.dart
+@@ -8,38 +8,185 @@ part of '../protoc.dart';
+ ///
+ /// The enum is used to represent the state of a oneof when using the
+ /// corresponding which-method.
+-class OneofEnumGenerator {
+-  static void generate(
+-    IndentingWriter out,
+-    OneofNames oneof,
+-    List<ProtobufField> fields,
+-    List<int> parentPath,
+-  ) {
+-    final enumName = oneof.oneofEnumName;
++/// Generates a oneof as an algebraic data type: a sealed class with a final
++/// subclass for each case, which holds that case's value.
++class OneofGenerator {
++  final OneofNames names;
++  final List<ProtobufField> fields;
++  final MessageGenerator message;
++
++  /// The class of each case, by field number.
++  final Map<int, String> _caseNames;
++
++  final String _notSetName;
++
++  OneofGenerator(
++    this.names,
++    this.fields,
++    this.message,
++    Set<String> usedTopLevelNames,
++  ) : _caseNames = {
++        for (final field in fields)
++          field.number: oneofCaseClassName(
++            names.oneofEnumName,
++            field.descriptor.name,
++            usedTopLevelNames,
++          ),
++      },
++      _notSetName = oneofCaseClassName(
++        names.oneofEnumName,
++        'not_set',
++        usedTopLevelNames,
++      );
++
++  String get className => names.oneofEnumName;
++
++  String _name(ProtobufField field) => field.memberNames!.fieldName;
++
++  void generate(IndentingWriter out) {
++    final constructors = <String>{'notSet', 'new'};
+     out.addAnnotatedBlock(
+-      'enum $enumName {',
++      'sealed class $className {',
+       '}\n',
+       [
+         NamedLocation(
+-          name: enumName,
+-          fieldPathSegment: Paths.buildOneofPath(parentPath, oneof),
+-          start: 'enum '.length,
++          name: className,
++          fieldPathSegment: Paths.buildOneofPath(message.fieldPath, names),
++          start: 'sealed class '.length,
++        ),
++      ],
++      () {
++        out.println('const $className._();');
++        for (final field in fields) {
++          final constructor = disambiguateName(
++            _name(field),
++            constructors,
++            defaultSuffixes(),
++          );
++          out.println(
++            'const factory $className.$constructor('
++            '${field.getDartType()} ${_name(field)}) = '
++            '${_caseNames[field.number]};',
++          );
++        }
++        out.println('const factory $className.notSet() = $_notSetName;');
++      },
++    );
++    for (final field in fields) {
++      _generateCase(out, field);
++    }
++    out.addBlock('final class $_notSetName extends $className {', '}\n', () {
++      out.println('const $_notSetName() : super._();');
++      out.println();
++      out.println('@$coreImportPrefix.override');
++      out.println("$coreImportPrefix.String toString() => '$className.notSet';");
++    });
++  }
++
++  void _generateCase(IndentingWriter out, ProtobufField field) {
++    final caseName = _caseNames[field.number]!;
++    final name = _name(field);
++    final path = Paths.buildFieldPath(message.fieldPath, field);
++    final commentBlock = message.fileGen.commentBlock(path);
++    if (commentBlock != null) {
++      out.println(commentBlock);
++    }
++    out.addAnnotatedBlock(
++      'final class $caseName extends $className {',
++      '}\n',
++      [
++        NamedLocation(
++          name: caseName,
++          fieldPathSegment: path,
++          start: 'final class '.length,
++        ),
++      ],
++      () {
++        out.println('const $caseName(this.$name) : super._();');
++        out.println();
++        out.println('final ${field.getDartType()} $name;');
++        out.println();
++        out.println('@$coreImportPrefix.override');
++        out.println(
++          '$coreImportPrefix.bool operator ==($coreImportPrefix.Object other) =>'
++          ' other is $caseName && other.$name == $name;',
++        );
++        out.println();
++        out.println('@$coreImportPrefix.override');
++        out.println(
++          '$coreImportPrefix.int get hashCode =>'
++          ' $coreImportPrefix.Object.hash(${field.number}, $name);',
++        );
++        out.println();
++        out.println('@$coreImportPrefix.override');
++        out.println(
++          "$coreImportPrefix.String toString() => '$className.$name(\$$name)';",
++        );
++      },
++    );
++  }
++
++  /// Generates the one way to read and to write the oneof. Every accessor names
++  /// the tags of all cases, which keeps them from Dart's protobuf tree shaker.
++  void generateAccessors(IndentingWriter out) {
++    void annotate() {
++      for (final field in fields) {
++        out.println('@$protobufImportPrefix.TagNumber(${field.number})');
++      }
++    }
++
++    out.println();
++    annotate();
++    out.addAnnotatedBlock(
++      '$className get ${names.getterName} => '
++          'switch (\$_whichOneof(${names.index})) {',
++      '};',
++      [
++        NamedLocation(
++          name: names.getterName,
++          fieldPathSegment: Paths.buildOneofPath(message.fieldPath, names),
++          start: '$className get '.length,
+         ),
+       ],
+       () {
+         for (final field in fields) {
+-          final name = oneofEnumMemberName(field.memberNames!.fieldName);
+-          out.printlnAnnotated('$name, ', [
+-            NamedLocation(
+-              name: name,
+-              fieldPathSegment: Paths.buildFieldPath(parentPath, field),
+-              start: 0,
+-            ),
+-          ]);
++          out.println(
++            '${field.number} => ${_caseNames[field.number]}'
++            '(${message.getterOf(field)}),',
++          );
+         }
+-        out.println('notSet');
++        out.println('_ => const $_notSetName(),');
+       },
+     );
++    annotate();
++    out.addBlock(
++      'set ${names.getterName}($className value) => switch (value) {',
++      '};',
++      () {
++        for (final field in fields) {
++          final setter = field.baseType.setter;
++          final name = _name(field);
++          final set =
++              setter == null
++                  ? '\$_setField(${field.number}, value.$name)'
++                  : '$setter(${field.index}, value.$name)';
++          out.println('${_caseNames[field.number]}() => $set,');
++        }
++        out.println('$_notSetName() => ${names.clearMethodName}(),');
++      },
++    );
++    annotate();
++    out.printlnAnnotated(
++      'void ${names.clearMethodName}() '
++      '=> \$_clearField(\$_whichOneof(${names.index}));',
++      [
++        NamedLocation(
++          name: names.clearMethodName,
++          fieldPathSegment: Paths.buildOneofPath(message.fieldPath, names),
++          start: 'void '.length,
++        ),
++      ],
++    );
+   }
+ }
+ 
+@@ -89,7 +236,7 @@ class MessageGenerator extends ProtobufContainer {
+   /// Only contains the 'real' oneofs.
+   final List<List<ProtobufField>> _oneofFields;
+   final List<FeatureSet> _oneofFeatures;
+-  late List<OneofNames> _oneofNames;
++  late List<OneofGenerator> _oneofs;
+ 
+   @override
+   final List<int> fieldPath;
+@@ -273,7 +420,15 @@ class MessageGenerator extends ProtobufContainer {
+       }
+       fieldList.add(field);
+     }
+-    _oneofNames = members.oneofNames;
++    _oneofs = [
++      for (final names in members.oneofNames)
++        OneofGenerator(
++          names,
++          _oneofFields[names.index],
++          this,
++          _usedTopLevelNames,
++        ),
++    ];
+ 
+     for (final m in _messageGenerators) {
+       m.resolve(ctx);
+@@ -355,13 +510,8 @@ class MessageGenerator extends ProtobufContainer {
+       m.generate(out);
+     }
+ 
+-    for (final oneof in _oneofNames) {
+-      OneofEnumGenerator.generate(
+-        out,
+-        oneof,
+-        _oneofFields[oneof.index],
+-        fieldPath,
+-      );
++    for (final oneof in _oneofs) {
++      oneof.generate(out);
+     }
+ 
+     var mixinClause = '';
+@@ -438,24 +588,6 @@ class MessageGenerator extends ProtobufContainer {
+         );
+ 
+         out.println();
+-        for (final oneof in _oneofNames) {
+-          out.addBlock(
+-            'static const $coreImportPrefix.Map<$coreImportPrefix.int, ${oneof.oneofEnumName}> ${oneof.byTagMapName} = {',
+-            '};',
+-            () {
+-              for (final field in _oneofFields[oneof.index]) {
+-                final oneofMemberName = oneofEnumMemberName(
+-                  field.memberNames!.fieldName,
+-                );
+-                out.println(
+-                  '${field.number} : ${oneof.oneofEnumName}.$oneofMemberName,',
+-                );
+-              }
+-              out.println('0 : ${oneof.oneofEnumName}.notSet');
+-            },
+-          );
+-        }
+-
+         final omitMessageNames = ConditionalConstDefinition(
+           'omit_message_names',
+         );
+@@ -549,7 +681,10 @@ class MessageGenerator extends ProtobufContainer {
+   void _generateFactory(IndentingWriter out) {
+     if (!fileGen.options.disableConstructorArgs && fieldList.isNotEmpty) {
+       out.println('factory $classname({');
+-      for (final field in fieldList) {
++      for (final oneof in _oneofs) {
++        out.println('  ${oneof.className}? ${oneof.names.getterName},');
++      }
++      for (final field in _plainFields) {
+         _emitDeprecatedIf(field.isDeprecated, out);
+         if (field.isRepeated && !field.isMapField) {
+           out.println(
+@@ -570,14 +705,21 @@ class MessageGenerator extends ProtobufContainer {
+       }
+       out.print('}) ');
+ 
+-      final names = fieldList.map((f) => f.memberNames!.fieldName).toSet();
++      final names = {
++        for (final oneof in _oneofs) oneof.names.getterName,
++        for (final field in _plainFields) field.memberNames!.fieldName,
++      };
+       var result = 'result';
+       if (names.contains(result)) {
+         result += r'$';
+       }
+       out.addBlock('{', '}', () {
+         out.println('final $result = $classname._();');
+-        for (final field in fieldList) {
++        for (final oneof in _oneofs) {
++          final name = oneof.names.getterName;
++          out.println('if ($name != null) $result.$name = $name;');
++        }
++        for (final field in _plainFields) {
+           out.print('if (${field.memberNames!.fieldName} != null) ');
+           if (field.isRepeated && !field.isMapField) {
+             out.println(
+@@ -643,11 +785,11 @@ class MessageGenerator extends ProtobufContainer {
+   }
+ 
+   void generateFieldsAccessorsMutators(IndentingWriter out) {
+-    for (final oneof in _oneofNames) {
+-      generateOneofAccessors(out, oneof);
++    for (final oneof in _oneofs) {
++      oneof.generateAccessors(out);
+     }
+ 
+-    for (final field in fieldList) {
++    for (final field in _plainFields) {
+       out.println();
+       generateFieldAccessorsMutators(
+         field,
+@@ -657,37 +799,21 @@ class MessageGenerator extends ProtobufContainer {
+     }
+   }
+ 
+-  void generateOneofAccessors(IndentingWriter out, OneofNames oneof) {
+-    out.println();
+-    for (final field in _oneofFields[oneof.index]) {
+-      _emitIndexAnnotation(field.number, out);
+-    }
+-    out.printlnAnnotated(
+-      '${oneof.oneofEnumName} ${oneof.whichOneofMethodName}() '
+-      '=> ${oneof.byTagMapName}[\$_whichOneof(${oneof.index})]!;',
+-      [
+-        NamedLocation(
+-          name: oneof.whichOneofMethodName,
+-          fieldPathSegment: Paths.buildOneofPath(fieldPath, oneof),
+-          start: '${oneof.oneofEnumName} '.length,
+-        ),
+-      ],
+-    );
+-    for (final field in _oneofFields[oneof.index]) {
+-      _emitIndexAnnotation(field.number, out);
+-    }
+-    out.printlnAnnotated(
+-      'void ${oneof.clearMethodName}() '
+-      '=> \$_clearField(\$_whichOneof(${oneof.index}));',
+-      [
+-        NamedLocation(
+-          name: oneof.clearMethodName,
+-          fieldPathSegment: Paths.buildOneofPath(fieldPath, oneof),
+-          start: 'void '.length,
+-        ),
+-      ],
+-    );
+-  }
++  /// The fields with accessors of their own: those of a oneof are only reached
++  /// through it.
++  Iterable<ProtobufField> get _plainFields => fieldList.where(
++    (field) =>
++        !field.descriptor.hasOneofIndex() || field.descriptor.proto3Optional,
++  );
++
++  /// The expression that reads [field] inside the message.
++  String getterOf(ProtobufField field) => _getterExpression(
++    field.getDartType(),
++    field.index!,
++    field.getDefaultExpr(),
++    field.isRepeated,
++    field.isMapField,
++  );
+ 
+   void generateFieldAccessorsMutators(
+     ProtobufField field,

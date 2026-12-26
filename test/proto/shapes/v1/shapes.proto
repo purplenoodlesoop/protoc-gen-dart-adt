@@ -1,0 +1,69 @@
+syntax = "proto3";
+
+package shapes.v1;
+
+// A closed set with a second name for one of its values.
+enum Side {
+  option allow_alias = true;
+  SIDE_UNSPECIFIED = 0;
+  SIDE_LEFT = 1;
+  SIDE_PORT = 1;
+  SIDE_RIGHT = 2;
+}
+
+enum Sparse {
+  SPARSE_UNSPECIFIED = 0;
+  SPARSE_BELOW = -5;
+  SPARSE_FAR = 9000;
+}
+
+message Circle {
+  double radius = 1;
+}
+
+// Takes the name that the class of `Drawing`'s oneof would have.
+message DrawingShape {
+  string note = 1;
+}
+
+message Drawing {
+  string name = 1;
+  oneof shape {
+    // Round.
+    Circle circle = 2;
+    string label = 3;
+    int64 count = 4;
+    bool filled = 5;
+    bytes raw = 6;
+    Side side = 7;
+    Drawing inner = 8;
+    // Names that Dart or the generator itself uses.
+    string default = 9;
+    string not_set = 10;
+    string hash_code = 11;
+  }
+  optional string caption = 12;
+  oneof clone {
+    int32 one = 13;
+    int32 two = 14;
+  }
+  Side anchor = 15;
+  repeated Sparse sparse = 16;
+  map<string, Side> sides = 17;
+
+  message Frame {
+    oneof edge {
+      Side known = 1;
+      string other = 2;
+    }
+  }
+  Frame frame = 18;
+}
+
+// What an app that is older than the server knows of `Drawing`.
+message OldDrawing {
+  string name = 1;
+  oneof shape {
+    Circle circle = 2;
+  }
+}

@@ -1,0 +1,13 @@
+name: shapes
+description: What the generated code has to do.
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  fixnum: ^1.1.1
+  protobuf: ^6.1.0
+
+dev_dependencies:
+  test: ^1.26.0
