@@ -54,7 +54,7 @@ protoc --plugin=protoc-gen-dart=${protoc-gen-dart-adt}/bin/protoc-gen-dart \
   --dart_out=grpc:$out ...
 ```
 
-It needs `package:protobuf` 6 and Dart 3.3 or newer. The short form `.notify(a)`
+It needs `package:protobuf` 6.1 and Dart 3.3 or newer. The short form `.notify(a)`
 is Dart 3.10's; before that it is `EventKind.notify(a)`.
 
 ## How it is kept up
