@@ -1,23 +1,46 @@
 {
   description = "protoc-gen-dart with oneofs as sealed classes and enums as Dart enums";
 
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    core-flake = {
-      url = "github:purplenoodlesoop/core-flake/3e5c912f41d931113b1e507e54f2029582bdcd0c";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-  };
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
   outputs =
-    { core-flake, ... }:
-    core-flake.lib.evalFlake {
-      perSystem.imports = with core-flake.nixosModules; [
-        tasks
-        ci
-        ./nix/generator.nix
-        ./nix/test.nix
-        ./nix/tasks.nix
-      ];
+    { nixpkgs, ... }:
+    let
+      each =
+        outputs:
+        nixpkgs.lib.genAttrs [
+          "aarch64-darwin"
+          "aarch64-linux"
+          "x86_64-linux"
+        ] (system: outputs nixpkgs.legacyPackages.${system});
+      generator = pkgs: import ./nix/generator.nix { inherit pkgs; };
+      fmt = pkgs: import ./nix/fmt.nix { inherit pkgs; };
+    in
+    {
+      packages = each (pkgs: rec {
+        protoc-gen-dart = generator pkgs;
+        default = protoc-gen-dart;
+      });
+
+      checks = each (
+        pkgs:
+        import ./nix/test.nix {
+          inherit pkgs;
+          inherit (pkgs) lib;
+          protoc-gen-dart = generator pkgs;
+        }
+      );
+
+      apps = each (pkgs: {
+        fmt = {
+          type = "app";
+          program = "${fmt pkgs}/bin/fmt";
+          meta.description = "Format the Nix and the tests' Dart";
+        };
+      });
+
+      devShells = each (pkgs: {
+        default = pkgs.mkShell { packages = [ (fmt pkgs) ]; };
+      });
     };
 }

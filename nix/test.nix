@@ -1,8 +1,7 @@
 {
-  config,
   lib,
   pkgs,
-  ...
+  protoc-gen-dart,
 }:
 let
   generated =
@@ -13,7 +12,7 @@ let
       ''
         mkdir -p "$out/adt" "$out/official"
         protoc -I ${../test/proto} shapes/v1/shapes.proto \
-          --plugin=protoc-gen-dart=${lib.getExe config.flake.packages.protoc-gen-dart} \
+          --plugin=protoc-gen-dart=${lib.getExe protoc-gen-dart} \
           --dart_out="$out/adt"
         protoc -I ${../test/proto} shapes/v1/shapes.proto \
           --plugin=protoc-gen-dart=${lib.getExe pkgs.protoc-gen-dart} \
@@ -62,11 +61,9 @@ let
   };
 in
 {
-  flake.output.checks = {
-    inherit test;
-    fmt-check = pkgs.runCommandLocal "fmt-check" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
-      nixfmt --check ${../flake.nix} ${../nix}/*.nix
-      touch $out
-    '';
-  };
+  inherit test;
+  fmt-check = pkgs.runCommandLocal "fmt-check" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
+    nixfmt --check ${../flake.nix} ${../nix}/*.nix
+    touch $out
+  '';
 }
